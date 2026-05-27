@@ -4,6 +4,9 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  tree-sitter-c: 0.23.2
+
 importers:
 
   .:
@@ -20,6 +23,9 @@ importers:
       tree-sitter:
         specifier: ^0.21.1
         version: 0.21.1
+      tree-sitter-c:
+        specifier: 0.23.2
+        version: 0.23.2(tree-sitter@0.21.1)
       tree-sitter-go:
         specifier: ^0.23.4
         version: 0.23.4(tree-sitter@0.21.1)
@@ -33,11 +39,11 @@ importers:
         specifier: ^0.23.12
         version: 0.23.12(tree-sitter@0.21.1)
       tree-sitter-python:
-        specifier: ^0.23.6
-        version: 0.23.6(tree-sitter@0.21.1)
+        specifier: 0.23.4
+        version: 0.23.4(tree-sitter@0.21.1)
       tree-sitter-rust:
-        specifier: ^0.23.2
-        version: 0.23.3(tree-sitter@0.21.1)
+        specifier: 0.23.1
+        version: 0.23.1(tree-sitter@0.21.1)
       tree-sitter-typescript:
         specifier: ^0.23.2
         version: 0.23.2(tree-sitter@0.21.1)
@@ -51,9 +57,6 @@ importers:
       '@types/node':
         specifier: ^22.15.2
         version: 22.19.15
-      tree-sitter-dart:
-        specifier: ^1.0.0
-        version: 1.0.0
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -62,11 +65,14 @@ importers:
         specifier: ^11.0.0
         version: 11.10.0
       tree-sitter-c-sharp:
-        specifier: ^0.23.0
+        specifier: 0.23.1
         version: 0.23.1(tree-sitter@0.21.1)
       tree-sitter-cpp:
         specifier: ^0.23.0
         version: 0.23.4(tree-sitter@0.21.1)
+      tree-sitter-dart:
+        specifier: ^1.0.0
+        version: 1.0.0
       tree-sitter-kotlin:
         specifier: ^0.3.0
         version: 0.3.8(tree-sitter@0.21.1)
@@ -570,10 +576,10 @@ packages:
       tree-sitter:
         optional: true
 
-  tree-sitter-c@0.23.6:
-    resolution: {integrity: sha512-0dxXKznVyUA0s6PjNolJNs2yF87O5aL538A/eR6njA5oqX3C3vH4vnx3QdOKwuUdpKEcFdHuiDpRKLLCA/tjvQ==, tarball: https://registry.npmjs.org/tree-sitter-c/-/tree-sitter-c-0.23.6.tgz}
+  tree-sitter-c@0.23.2:
+    resolution: {integrity: sha512-9kADOx31AF94DHcrsMGW0zM/2LS6v7wFkPHPVm7RQU+vYVVZMKZ2FJ9e99pm5feqsAcjUzB9CarqDLgRT1Fe/w==, tarball: https://registry.npmjs.org/tree-sitter-c/-/tree-sitter-c-0.23.2.tgz}
     peerDependencies:
-      tree-sitter: ^0.22.1
+      tree-sitter: ^0.21.1
     peerDependenciesMeta:
       tree-sitter:
         optional: true
@@ -635,10 +641,10 @@ packages:
       tree-sitter:
         optional: true
 
-  tree-sitter-python@0.23.6:
-    resolution: {integrity: sha512-yIM9z0oxKIxT7bAtPOhgoVl6gTXlmlIhue7liFT4oBPF/lha7Ha4dQBS82Av6hMMRZoVnFJI8M6mL+SwWoLD3A==, tarball: https://registry.npmjs.org/tree-sitter-python/-/tree-sitter-python-0.23.6.tgz}
+  tree-sitter-python@0.23.4:
+    resolution: {integrity: sha512-MbmUAl7y5UCUWqHscHke7DdRDwQnVNMNKQYQc4Gq2p09j+fgPxaU8JVsuOI/0HD3BSEEe5k9j3xmdtIWbDtDgw==, tarball: https://registry.npmjs.org/tree-sitter-python/-/tree-sitter-python-0.23.4.tgz}
     peerDependencies:
-      tree-sitter: ^0.22.1
+      tree-sitter: ^0.21.1
     peerDependenciesMeta:
       tree-sitter:
         optional: true
@@ -651,10 +657,10 @@ packages:
       tree-sitter:
         optional: true
 
-  tree-sitter-rust@0.23.3:
-    resolution: {integrity: sha512-uLdZJ1K26EuJTBMJlz1ltTlg7nJyAYThfouXgigf5ixKOasOL5wNrRCpuWTsl6rDcKlZK9UX+annFLqP/kchwQ==, tarball: https://registry.npmjs.org/tree-sitter-rust/-/tree-sitter-rust-0.23.3.tgz}
+  tree-sitter-rust@0.23.1:
+    resolution: {integrity: sha512-wrMptzUAfbl3DbNrldZveyNM2CWmRw2VvEo2j/855qQbMMz4dlCF+TBwRN/1FL1S6cYvAEAJaCMesGqhocFJhQ==, tarball: https://registry.npmjs.org/tree-sitter-rust/-/tree-sitter-rust-0.23.1.tgz}
     peerDependencies:
-      tree-sitter: ^0.22.1
+      tree-sitter: ^0.21.1
     peerDependenciesMeta:
       tree-sitter:
         optional: true
@@ -1058,7 +1064,8 @@ snapshots:
 
   ms@2.1.3: {}
 
-  nan@2.26.2: {}
+  nan@2.26.2:
+    optional: true
 
   napi-build-utils@2.0.0:
     optional: true
@@ -1284,13 +1291,12 @@ snapshots:
       tree-sitter: 0.21.1
     optional: true
 
-  tree-sitter-c@0.23.6(tree-sitter@0.21.1):
+  tree-sitter-c@0.23.2(tree-sitter@0.21.1):
     dependencies:
       node-addon-api: 8.7.0
       node-gyp-build: 4.8.4
     optionalDependencies:
       tree-sitter: 0.21.1
-    optional: true
 
   tree-sitter-cli@0.23.2:
     optional: true
@@ -1299,7 +1305,7 @@ snapshots:
     dependencies:
       node-addon-api: 8.7.0
       node-gyp-build: 4.8.4
-      tree-sitter-c: 0.23.6(tree-sitter@0.21.1)
+      tree-sitter-c: 0.23.2(tree-sitter@0.21.1)
     optionalDependencies:
       tree-sitter: 0.21.1
     optional: true
@@ -1307,6 +1313,7 @@ snapshots:
   tree-sitter-dart@1.0.0:
     dependencies:
       nan: 2.26.2
+    optional: true
 
   tree-sitter-go@0.23.4(tree-sitter@0.21.1):
     dependencies:
@@ -1343,7 +1350,7 @@ snapshots:
     optionalDependencies:
       tree-sitter: 0.21.1
 
-  tree-sitter-python@0.23.6(tree-sitter@0.21.1):
+  tree-sitter-python@0.23.4(tree-sitter@0.21.1):
     dependencies:
       node-addon-api: 8.7.0
       node-gyp-build: 4.8.4
@@ -1358,7 +1365,7 @@ snapshots:
       tree-sitter: 0.21.1
     optional: true
 
-  tree-sitter-rust@0.23.3(tree-sitter@0.21.1):
+  tree-sitter-rust@0.23.1(tree-sitter@0.21.1):
     dependencies:
       node-addon-api: 8.7.0
       node-gyp-build: 4.8.4
