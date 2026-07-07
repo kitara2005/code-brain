@@ -127,6 +127,52 @@ export function initSchema(db: DbDriver): void {
     )
   `);
 
+  // Curated findings (durable, human/agent-authored knowledge about the code).
+  // Source of truth is markdown files under findings/; this table is a derived
+  // search index rebuilt from them. Each finding records the git ref + source
+  // paths it was verified against, so a freshness gate can flag it as stale.
+  db.run(`
+    CREATE TABLE IF NOT EXISTS findings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL,
+      title TEXT NOT NULL,
+      domain TEXT,
+      body TEXT NOT NULL,
+      source_paths TEXT,
+      git_ref TEXT,
+      last_verified TEXT,
+      ttl_days INTEGER DEFAULT 60,
+      confidence TEXT DEFAULT 'medium',
+      status TEXT DEFAULT 'active',
+      related TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    )
+  `);
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_findings_slug ON findings(slug)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_findings_domain ON findings(domain)`);
+  db.run(`CREATE INDEX IF NOT EXISTS idx_findings_status ON findings(status)`);
+
+  // FTS5 over findings for O(log n) recall as the store grows to thousands.
+  try {
+    db.run(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS findings_fts
+        USING fts5(slug, title, body, domain, content=findings, content_rowid=id)
+    `);
+    db.run(`CREATE TRIGGER IF NOT EXISTS findings_ai AFTER INSERT ON findings BEGIN
+      INSERT INTO findings_fts(rowid, slug, title, body, domain) VALUES (new.id, new.slug, new.title, new.body, new.domain);
+    END`);
+    db.run(`CREATE TRIGGER IF NOT EXISTS findings_ad AFTER DELETE ON findings BEGIN
+      INSERT INTO findings_fts(findings_fts, rowid, slug, title, body, domain) VALUES ('delete', old.id, old.slug, old.title, old.body, old.domain);
+    END`);
+    db.run(`CREATE TRIGGER IF NOT EXISTS findings_au AFTER UPDATE ON findings BEGIN
+      INSERT INTO findings_fts(findings_fts, rowid, slug, title, body, domain) VALUES ('delete', old.id, old.slug, old.title, old.body, old.domain);
+      INSERT INTO findings_fts(rowid, slug, title, body, domain) VALUES (new.id, new.slug, new.title, new.body, new.domain);
+    END`);
+  } catch {
+    // FTS5 not available — findings still queryable via LIKE fallback
+  }
+
   // FTS5 virtual table for fast fuzzy symbol search (only if SQLite supports it)
   try {
     db.run(`
@@ -174,4 +220,10 @@ export function clearIndex(db: DbDriver): void {
   db.run("DELETE FROM file_summaries");
   db.run("DELETE FROM file_meta");
   db.run("DELETE FROM meta WHERE key != 'schema_version'");
+}
+
+/** Clear findings index (derived from markdown — repopulated by indexFindings). */
+export function clearFindings(db: DbDriver): void {
+  db.run("DELETE FROM findings");
+  try { db.run("INSERT INTO findings_fts(findings_fts) VALUES('rebuild')"); } catch {}
 }

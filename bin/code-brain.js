@@ -37,6 +37,19 @@ switch (command) {
     db.close();
     const mode = changedModules ? `${changedModules.size} changed modules` : "all modules";
     console.error(`\nWiki: ${pageCount} pages updated (${mode}) — enriched sections preserved`);
+
+    // Re-index curated findings from their markdown source of truth.
+    const { openDb: openDbW } = await import("../dist/db/index.js");
+    const { initSchema: initSchemaW } = await import("../dist/schema.js");
+    const { saveDb: saveDbW } = await import("../dist/db/index.js");
+    const { indexFindings } = await import("../dist/findings/finding-indexer.js");
+    const dbW = await openDbW(resolve(projectRoot, config.index.path));
+    initSchemaW(dbW);
+    const findingsRoot = resolve(projectRoot, config.findings.dir);
+    const findingCount = indexFindings(dbW, findingsRoot);
+    saveDbW(dbW, resolve(projectRoot, config.index.path));
+    dbW.close();
+    console.error(`Findings: ${findingCount} indexed from ${config.findings.dir}`);
     console.error(`\nNext: Run /code-brain in Claude Code to enrich wiki with LLM.`);
     break;
   }
@@ -78,6 +91,7 @@ switch (command) {
   case "serve": {
     process.env.CODE_BRAIN_INDEX = process.env.CODE_BRAIN_INDEX
       || resolve(projectRoot, ".code-brain/index.db");
+    process.env.CODE_BRAIN_ROOT = process.env.CODE_BRAIN_ROOT || projectRoot;
     await import("../dist/mcp/server.js");
     break;
   }
@@ -315,6 +329,53 @@ switch (command) {
     break;
   }
 
+  case "findings": {
+    // List curated findings with freshness (index map). --stale = only stale.
+    const { openDb: openDbF, saveDb: saveDbF } = await import("../dist/db/index.js");
+    const { loadConfig } = await import("../dist/config.js");
+    const { initSchema: initSchemaF } = await import("../dist/schema.js");
+    const { indexFindings } = await import("../dist/findings/finding-indexer.js");
+    const { loadAllFindings } = await import("../dist/findings/finding-store.js");
+    const { checkFreshness } = await import("../dist/findings/freshness.js");
+    const cfgF = loadConfig(projectRoot);
+    const dbFileF = resolve(projectRoot, cfgF.index.path);
+    const findingsRootF = resolve(projectRoot, cfgF.findings.dir);
+    // Refresh the index from markdown so the listing reflects committed files.
+    const dbF = await openDbF(dbFileF);
+    initSchemaF(dbF);
+    indexFindings(dbF, findingsRootF);
+    saveDbF(dbF, dbFileF);
+    dbF.close();
+    const staleOnly = args.includes("--stale");
+    const all = loadAllFindings(findingsRootF).filter(f => f.status !== "deprecated");
+    const checked = all.map(f => ({ f, fr: checkFreshness(projectRoot, f) }))
+      .filter(x => !staleOnly || !x.fr.fresh);
+    if (checked.length === 0) { console.log(staleOnly ? "No stale findings." : "No findings yet."); break; }
+    const staleN = all.filter(f => !checkFreshness(projectRoot, f).fresh).length;
+    console.log(`Findings: ${all.length} total, ${staleN} stale\n`);
+    for (const { f, fr } of checked.sort((a, b) => (a.f.domain || "").localeCompare(b.f.domain || ""))) {
+      console.log(`${fr.fresh ? "✅" : "⚠️ "} ${f.domain || "(root)"}/${f.slug} — ${f.title}`);
+      if (!fr.fresh) console.log(`     ${fr.reason}`);
+    }
+    break;
+  }
+
+  case "findings-doctor": {
+    // Batch freshness sweep — prints stale findings, exits 1 if any (for hooks/CI).
+    const { loadConfig } = await import("../dist/config.js");
+    const { loadAllFindings } = await import("../dist/findings/finding-store.js");
+    const { checkFreshness } = await import("../dist/findings/freshness.js");
+    const cfgD = loadConfig(projectRoot);
+    const findingsRootD = resolve(projectRoot, cfgD.findings.dir);
+    const all = loadAllFindings(findingsRootD).filter(f => f.status !== "deprecated");
+    const stale = all.map(f => ({ f, fr: checkFreshness(projectRoot, f) })).filter(x => !x.fr.fresh);
+    if (stale.length === 0) { console.log(`All ${all.length} findings fresh.`); break; }
+    console.log(`${stale.length}/${all.length} findings STALE — relearn before trusting:`);
+    for (const { f, fr } of stale) console.log(`  ⚠️  ${f.slug} — ${fr.reason}`);
+    process.exit(1);
+    break;
+  }
+
   case "help":
   case "--help":
   case "-h": {
@@ -335,6 +396,8 @@ Usage:
   code-brain check [--base=HEAD~1]     Detect symbol regressions vs a git ref (exit 1 if breaking)
   code-brain cycles                    Detect circular module dependencies (exit 1 if found)
   code-brain stats                     Show codebase health + agent activity metrics
+  code-brain findings [--stale]        List curated findings + freshness (--stale = only stale)
+  code-brain findings-doctor           Sweep findings for staleness (exit 1 if any; for hooks/CI)
   code-brain clear-memory              Delete all activity memory entries
   code-brain init                      Create code-brain.config.json template
   code-brain help                      Show this help
@@ -354,6 +417,11 @@ MCP Tools (available after build):
   code_brain_blast_radius("file")    Check change impact — affected modules + risk level
   code_brain_cycles()                Detect circular module dependencies
   code_brain_duplicates("name?")     Find cross-module symbol name collisions
+  code_brain_finding_search("q")     Search curated findings (freshness-checked)
+  code_brain_finding_get("slug")     Full finding + freshness verdict
+  code_brain_finding_save({...})     Save durable knowledge → git-committable markdown
+  code_brain_finding_verify("slug")  Re-stamp a finding as verified vs current HEAD
+  code_brain_finding_list()          Browse findings map (domain, freshness)
 `);
     break;
   }

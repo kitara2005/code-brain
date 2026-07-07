@@ -13,6 +13,10 @@ export interface CodeBrainConfig {
     dir: string;
     maxLinesPerPage: number;
   };
+  findings: {
+    dir: string;
+    defaultTtlDays: number;
+  };
   index: {
     path: string;
   };
@@ -55,6 +59,10 @@ const DEFAULT_CONFIG: CodeBrainConfig = {
     dir: "wiki/",
     maxLinesPerPage: 200,
   },
+  findings: {
+    dir: "findings/",
+    defaultTtlDays: 60,
+  },
   index: {
     path: ".code-brain/index.db",
   },
@@ -89,6 +97,7 @@ export function loadConfig(projectRoot: string): CodeBrainConfig {
     ...safe,
     source: { ...DEFAULT_CONFIG.source, ...(safe.source ?? {}) },
     wiki: { ...DEFAULT_CONFIG.wiki, ...(safe.wiki ?? {}) },
+    findings: { ...DEFAULT_CONFIG.findings, ...(safe.findings ?? {}) },
     index: { ...DEFAULT_CONFIG.index, ...(safe.index ?? {}) },
     memory: { ...DEFAULT_CONFIG.memory, ...(safe.memory ?? {}) },
     mcp: { ...DEFAULT_CONFIG.mcp, ...(safe.mcp ?? {}) },
@@ -99,6 +108,7 @@ export function loadConfig(projectRoot: string): CodeBrainConfig {
     assertContained(path.resolve(projectRoot, dir), projectRoot, `source.dirs: "${dir}"`);
   }
   assertContained(path.resolve(projectRoot, config.wiki.dir), projectRoot, "wiki.dir");
+  assertContained(path.resolve(projectRoot, config.findings.dir), projectRoot, "findings.dir");
   assertContained(path.resolve(projectRoot, config.index.path), projectRoot, "index.path");
 
   return config;
