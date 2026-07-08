@@ -119,7 +119,7 @@ After the first build, subsequent runs are **incremental** — only changed file
 - `code-brain watch` runs in background, auto-rebuilds on save (300ms debounce).
 - **Wiki merge**: AST sections (Key Files, Functions, Dependencies) update; LLM-enriched sections (Purpose, Gotchas, Common Tasks) are **preserved** across rebuilds.
 
-### MCP Tools (9 tools)
+### MCP Tools (14 tools)
 
 | Tool | Purpose |
 |------|---------|
@@ -132,6 +132,13 @@ After the first build, subsequent runs are **incremental** — only changed file
 | `code_brain_recent_activity` | Past 7 days of work (filter by module / failures) |
 | `code_brain_activity_log` | Log work with reflection (WHY it worked/failed) |
 | `code_brain_patterns` | Proven patterns with when-to-use / when-NOT-to-use / tradeoffs |
+| `code_brain_finding_search` | Search curated findings — each result freshness-checked vs git HEAD |
+| `code_brain_finding_get` | Full finding body + freshness verdict |
+| `code_brain_finding_save` | Save durable knowledge → git-committable markdown + index |
+| `code_brain_finding_verify` | Re-stamp a finding as verified against current HEAD |
+| `code_brain_finding_list` | Browse the findings map (domain, freshness) |
+
+(Plus 3 safety tools — `blast_radius`, `cycles`, `duplicates`.)
 
 ### Activity Memory
 
@@ -180,6 +187,26 @@ One markdown page per module. Git-committed so teams share knowledge. Structure:
 - **Dependencies** (AST, typed: depends_on / extends / implements)
 - **Gotchas** (LLM-enriched)
 - **Common Tasks** (LLM-enriched)
+
+### Curated Findings (with freshness gate)
+
+Durable, git-committed insights about the code — gotchas, conventions, non-obvious architecture decisions. Distinct from the wiki (per-module docs) and activity memory (what *you* did): findings capture *what was learned and must not be rediscovered*, one finding per markdown file under `findings/`.
+
+Each finding records the **git ref** and **source_paths** it was verified against. On every read, code-brain runs a freshness gate:
+
+```
+git log <verified_ref>..HEAD -- <source_paths>
+```
+
+Non-empty ⇒ the cited code changed ⇒ the finding is flagged **⚠️ STALE** and the agent is told to relearn before trusting it. A TTL backstop covers findings that cite no files. The gate is baked into `finding_search` / `finding_get` — an agent cannot read a finding without seeing its freshness verdict.
+
+```bash
+code-brain findings            # list findings + freshness
+code-brain findings [--stale]  # only ones needing relearn
+code-brain findings-doctor     # sweep (exit 1 if any stale — for hooks/CI)
+```
+
+Markdown under `findings/` is the source of truth (git-committed, team-shared); SQLite is a derived FTS index rebuilt on `build`, so recall stays O(log n) as the store grows to thousands of findings.
 
 ### Pattern Learning
 

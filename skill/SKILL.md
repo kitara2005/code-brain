@@ -18,6 +18,7 @@ Check if these tools are available in your current session:
 - `code_brain_blast_radius`
 - `code_brain_cycles`
 - `code_brain_duplicates`
+- `code_brain_finding_search`
 
 **If tools are NOT available**, tell the user:
 ```
@@ -177,6 +178,65 @@ About to edit code?
 
 ---
 
+## Findings Workflow (durable knowledge — recall + capture)
+
+Findings are **curated, git-committed insights about the code** — gotchas,
+conventions, non-obvious architecture decisions, debug conclusions. Unlike the
+AST index (what the code *is*) and activity memory (what *you did*), findings
+capture **what was learned and must not be rediscovered**. They are markdown
+files under `findings/`, shared with the team, and freshness-checked on every read.
+
+### Recall — before diving into an unfamiliar area
+```
+code_brain_finding_search("bulletin comment permission")
+→ ✅ topic-edit-acl [backend/bulletin] — Edit allowed if any of 4 ACL conditions
+     fresh (verified at ca368215, source unchanged)
+→ ⚠️ comment-schema [backend/bulletin] — ...
+     STALE — source changed since abc12345; RELEARN before trusting
+```
+Use when: starting work on a module, hitting a non-obvious behavior, or about to
+make a decision someone likely already reasoned through.
+
+### The freshness gate (HARD RULE)
+
+> **Never trust a finding marked ⚠️ STALE.** Its cited source changed since it was
+> verified. Re-read the current code, and only if the finding still holds call
+> `code_brain_finding_verify(slug)` to clear the flag. If it no longer holds,
+> `code_brain_finding_save` the corrected version (same slug overwrites).
+
+The gate runs automatically inside `code_brain_finding_search` / `_get` — you
+cannot read a finding without seeing its verdict. Heed it.
+
+### Capture — after learning something durable
+```
+code_brain_finding_save({
+  slug: "slot-finding-timeout-tuning",
+  title: "SLOT-FINDING intent needs raised timeout + reduced tokens",
+  domain: "backend/schedule",
+  body: "Finding: ...\nEvidence: file.ts:120 ...\nApply: ...",
+  source_paths: ["src/schedule/slot.ts"],   // enables the freshness gate
+  confidence: "high"
+})
+```
+Capture when the insight is **durable and non-obvious** — would save a future
+session real time. Do NOT capture: transient task state (that's activity memory),
+things obvious from reading the code, or one-off trivia.
+
+**Always cite `source_paths`** — without them the finding can only fall back to a
+TTL and the git freshness gate can't protect it.
+
+### Findings decision tree
+```
+Durable insight about the code?
+├── Starting in unfamiliar area?  → code_brain_finding_search (recall first)
+├── Result says ⚠️ STALE?          → re-read source, then _verify or _save corrected
+├── Just learned something durable? → code_brain_finding_save (cite source_paths)
+├── Confirmed an old finding holds? → code_brain_finding_verify
+└── Want the full map?             → code_brain_finding_list  (CLI: code-brain findings)
+```
+
+---
+
 ## Usage Commands
 
 ```
@@ -191,6 +251,8 @@ About to edit code?
 code-brain check [--base=HEAD~1]  — Detect symbol regressions vs a git ref
 code-brain cycles                  — Detect circular module dependencies
 code-brain stats                   — Show codebase health + agent activity metrics
+code-brain findings [--stale]      — List curated findings + freshness
+code-brain findings-doctor         — Sweep for stale findings (exit 1 if any; for hooks/CI)
 ```
 
 ---

@@ -1,26 +1,36 @@
 #!/usr/bin/env node
-/** code-brain MCP Server — 12 tools: 6 search + 3 memory + 3 safety */
+/** code-brain MCP Server — 17 tools: 6 search + 3 memory + 3 safety + 5 findings */
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { openDb } from "../db/index.js";
 import { cleanupActivity, initSchema } from "../schema.js";
+import { loadConfig } from "../config.js";
 import { registerSearchTools } from "./search-tools.js";
 import { registerMemoryTools } from "./memory-tools.js";
 import { registerSafetyTools } from "./safety-tools.js";
+import { registerFindingsTools } from "./findings-tools.js";
 
 const indexPath = process.env.CODE_BRAIN_INDEX
   || path.join(process.cwd(), ".code-brain/index.db");
+
+// projectRoot: two levels up from <root>/.code-brain/index.db, else CWD.
+const projectRoot = process.env.CODE_BRAIN_ROOT
+  || (indexPath.includes(`${path.sep}.code-brain${path.sep}`)
+      ? path.dirname(path.dirname(indexPath))
+      : process.cwd());
+const config = loadConfig(projectRoot);
 
 const db = await openDb(indexPath);
 initSchema(db);
 cleanupActivity(db, 7);
 
-const server = new McpServer({ name: "code-brain", version: "0.7.0" });
+const server = new McpServer({ name: "code-brain", version: "0.8.0" });
 
 registerSearchTools(server, db);
 registerMemoryTools(server, db, indexPath);
 registerSafetyTools(server, db);
+registerFindingsTools(server, db, indexPath, projectRoot, config);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

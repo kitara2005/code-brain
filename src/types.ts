@@ -36,3 +36,23 @@ export interface Relation {
   kind: string;
   details?: string;
 }
+
+export interface Finding {
+  slug: string;
+  title: string;
+  domain?: string;
+  body: string;
+  source_paths: string[];
+  git_ref?: string;
+  last_verified?: string;
+  ttl_days: number;
+  confidence: "high" | "medium" | "low";
+  status: "active" | "deprecated";
+  related: string[];
+}
+
+export interface FreshnessResult {
+  fresh: boolean;
+  reason: string;
+  changedFiles: string[];
+}
