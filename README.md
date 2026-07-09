@@ -15,9 +15,10 @@ code-brain pre-builds a searchable index of your code and exposes it to Claude C
 
 1. **AST index** — tree-sitter parses code into a SQLite database of symbols (functions, classes, methods — with file:line + code snippets)
 2. **Wiki** — one markdown page per module (purpose, key files, dependencies, gotchas). Git-committed so your team shares it.
-3. **MCP tools** — 9 tools Claude Code queries instead of scanning files (search, symbol lookup, module overview, dependency graph, ...)
+3. **MCP tools** — 17 tools Claude Code queries instead of scanning files (search, symbol lookup, module overview, dependency graph, findings, ...)
 4. **Activity memory** — logs what was tried and why it worked/failed. Future sessions see past failures before repeating them.
-5. **Incremental rebuilds** — `<2s` after the first build. Wiki enrichment is preserved across rebuilds.
+5. **Curated findings** — durable, git-committed insights about the code (gotchas, conventions, decisions), each freshness-checked against git so stale knowledge is flagged, not trusted.
+6. **Incremental rebuilds** — `<2s` after the first build. Wiki enrichment is preserved across rebuilds.
 
 ### Before vs After
 
@@ -119,7 +120,7 @@ After the first build, subsequent runs are **incremental** — only changed file
 - `code-brain watch` runs in background, auto-rebuilds on save (300ms debounce).
 - **Wiki merge**: AST sections (Key Files, Functions, Dependencies) update; LLM-enriched sections (Purpose, Gotchas, Common Tasks) are **preserved** across rebuilds.
 
-### MCP Tools (14 tools)
+### MCP Tools (17 tools)
 
 | Tool | Purpose |
 |------|---------|
@@ -243,7 +244,7 @@ Per-module enrichment is ~3-5K tokens. Full enrichment of 50+ modules costs ~150
 
 ### Wiki can drift
 
-The wiki is enriched by LLM at a point in time. After big refactors, the Purpose and Gotchas sections may describe outdated behavior. Re-enrich affected modules manually or via `/code-brain update`. There's no automated "wiki staleness detector" yet.
+The wiki is enriched by LLM at a point in time. After big refactors, the Purpose and Gotchas sections may describe outdated behavior. Re-enrich affected modules manually or via `/code-brain update`. There's no automated "wiki staleness detector" yet. (**Curated findings** don't have this problem — they carry a git-ref freshness gate and are flagged ⚠️ STALE when their cited source changes.)
 
 ### Memory hooks need git
 
