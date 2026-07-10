@@ -38,7 +38,7 @@ try {
   console.error("code-brain: findings reconciliation failed (continuing without it):", e);
 }
 
-const server = new McpServer({ name: "code-brain", version: "0.9.0" });
+const server = new McpServer({ name: "code-brain", version: "0.10.0" });
 
 registerSearchTools(server, db, projectRoot);
 registerMemoryTools(server, db, indexPath);

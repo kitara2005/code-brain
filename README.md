@@ -81,7 +81,7 @@ claude mcp add code-brain -- npx code-brain serve   # 4. Connect to Claude Code
 
 After the first build, subsequent runs are **incremental** — only changed files reparsed (<2s). Use `code-brain watch` for auto-rebuild on save.
 
-> **Adoption is auto-wired.** On install, code-brain writes two hooks into `.claude/settings.json` (merged, never clobbering yours): a **SessionStart** banner (states code-brain is active, the index's freshness vs HEAD, and the "symbol → `code_brain_search` before Grep" rule) and a non-blocking **PreToolUse** nudge on `Grep` for symbol-shaped patterns. These inject context deterministically so the agent actually reaches for the tools — see [Making the agent use it](#making-the-agent-use-it).
+> **Adoption is auto-wired.** On install, code-brain writes two hooks into `.claude/settings.json` (merged, never clobbering yours): a **SessionStart** banner (states code-brain is active + the "symbol → `code_brain_search` before Grep" rule, and auto-rebuilds the index if it's fallen behind HEAD) and a non-blocking **PreToolUse** nudge on `Grep` for symbol-shaped patterns. These inject context deterministically so the agent actually reaches for the tools — see [Making the agent use it](#making-the-agent-use-it).
 
 > **Optional:** Run `/code-brain enrich <module>` inside Claude Code to enrich specific wiki pages with AI (~3-5K tokens per module). On large codebases, enrich modules on-demand as you work on them.
 
@@ -154,7 +154,7 @@ Lazy-loaded — Claude queries only when needed (~500-3500 tokens if relevant). 
 
 A tool only helps if the agent actually calls it instead of falling back to Glob/Grep. Prose in a skill can be ignored; code-brain leans on **deterministic context injection** instead, layered:
 
-1. **SessionStart hook** (auto-wired) — every session gets a banner: `code-brain: ACTIVE | index @ <sha> fresh | N symbols` + the rule *"symbol name → code_brain_search before Grep; string/route/error → Grep."* The agent always knows the tools exist and whether the index is stale, without introspection.
+1. **SessionStart hook** (auto-wired) — every session gets a banner: `code-brain: ACTIVE | index @ <sha> fresh | N symbols` + the rule *"symbol name → code_brain_search before Grep; string/route/error → Grep."* The agent always knows the tools exist, without introspection. And it **auto-repairs**: if the index is behind HEAD, the hook runs an incremental build (<2s) first, so the session starts on a fresh index rather than just being warned. Disable via `index.autoRebuild: false` in config; a missing index is never full-built in the hook (too slow) — it just prompts `code-brain build`.
 2. **PreToolUse hook on Grep** (auto-wired, non-blocking) — when a Grep pattern looks like a bare symbol name, a one-line reminder is injected suggesting `code_brain_search`. Grep still runs; the nudge arrives at the exact moment of the decision.
 3. **CLAUDE.md block + skill** — always-in-context guidance with the honest boundary (symbol → code-brain, string → Grep) so the agent uses it *correctly*, not just often. Both are version-stamped and refresh on upgrade.
 4. **Staleness surfaced on every read** — `search`/`symbol`/`file_symbols` append a ⚠️ warning when the index is behind HEAD, and `code_brain_status` reports build-sha vs HEAD, so a cached line number is never trusted blindly.
