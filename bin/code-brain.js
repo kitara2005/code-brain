@@ -377,14 +377,42 @@ switch (command) {
   }
 
   case "session-start": {
-    // SessionStart hook: emit a freshness + adoption-rule banner as additionalContext.
+    // SessionStart hook: auto-repair a stale index (incremental, fast), then emit a
+    // freshness + adoption-rule banner as additionalContext.
     // Must never crash the session — always exit 0 with valid JSON.
     try {
       const { loadConfig } = await import("../dist/config.js");
       const { openDbReadOnly } = await import("../dist/db/index.js");
+      const { getIndexFreshness } = await import("../dist/indexer/index-freshness.js");
       const { emitSessionStart } = await import("../dist/hooks/adoption-hooks.js");
       const cfg = loadConfig(projectRoot);
       const dbPath = resolve(projectRoot, cfg.index.path);
+
+      // Auto-rebuild ONLY when an index already exists but is behind HEAD. We never
+      // trigger a first full build here (too slow for a hook) — a missing index just
+      // gets the "run code-brain build" banner. Incremental build is <2s.
+      if (existsSync(dbPath) && cfg.index.autoRebuild !== false) {
+        let stale = false;
+        try {
+          const probe = await openDbReadOnly(dbPath);
+          const f = getIndexFreshness(probe, projectRoot);
+          stale = f.gitAvailable && f.stale;
+          probe.close();
+        } catch { stale = false; }
+
+        if (stale) {
+          try {
+            const { spawnSync } = await import("node:child_process");
+            // Reuse this exact CLI (incremental build) in a child process so its
+            // build logs go to the child's stderr, never our stdout (which must be
+            // pure hook JSON). Bounded so a slow build can't hang session start.
+            spawnSync(process.execPath, [process.argv[1], "build", projectRoot], {
+              stdio: "ignore", timeout: 12000,
+            });
+          } catch { /* build failed/timed out — fall through and warn as stale */ }
+        }
+      }
+
       let db = null;
       if (existsSync(dbPath)) {
         try { db = await openDbReadOnly(dbPath); } catch { db = null; }

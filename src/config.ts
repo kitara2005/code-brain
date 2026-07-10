@@ -19,6 +19,7 @@ export interface CodeBrainConfig {
   };
   index: {
     path: string;
+    autoRebuild: boolean;
   };
   memory: {
     retentionDays: number;
@@ -65,6 +66,7 @@ const DEFAULT_CONFIG: CodeBrainConfig = {
   },
   index: {
     path: ".code-brain/index.db",
+    autoRebuild: true,
   },
   memory: {
     retentionDays: 7,

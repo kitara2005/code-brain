@@ -34,6 +34,16 @@ export function incrementalBuild(
 
   if (changes.changed.length === 0 && changes.deleted.length === 0) {
     console.error("No changes detected.");
+    // HEAD may have advanced via commits that touched no indexed source (docs,
+    // config, merges, empty commits). The index still reflects current source, so
+    // it IS fresh for this HEAD — advance the stamp so freshness checks don't report
+    // a permanent false "stale" (which would make auto-rebuild spin every session).
+    const head = getGitHead(projectRoot);
+    if (head) {
+      db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_git_commit', ?)", [head]);
+      db.run("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_build_time', ?)", [new Date().toISOString()]);
+      saveDb(db, dbPath);
+    }
     return null;
   }
 

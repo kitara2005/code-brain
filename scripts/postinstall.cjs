@@ -100,7 +100,7 @@ function wireSettingsHooks() {
   settings.hooks = settings.hooks || {};
 
   const changed =
-    ensureHook(settings.hooks, "SessionStart", "startup|resume", "npx code-brain session-start", 5000) |
+    ensureHook(settings.hooks, "SessionStart", "startup|resume", "npx code-brain session-start", 15000) |
     ensureHook(settings.hooks, "PreToolUse", "Grep|Glob", "npx code-brain pre-tool-nudge", 3000);
 
   if (changed) {
