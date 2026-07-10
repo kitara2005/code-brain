@@ -122,24 +122,61 @@ export function incrementalBuild(
     throw e;
   }
 
-  // 4. Recalculate relations for affected modules + FTS rebuild (in transaction)
+  // 4. Rebuild `modules` + `relations` WHOLESALE from the full current module set.
+  //
+  // Previously this only recalculated relations for the affected subset, which caused
+  // drift vs. a full build: new modules never got inserted into `modules`, deleted
+  // modules lingered, and relations edges sourced from non-affected modules got wiped
+  // (step above deleted WHERE source/target = affected module) but never regenerated
+  // (resolveDependencies only ran over the affected subset, which can't recreate an edge
+  // whose source is an unaffected module pointing at an affected one).
+  //
+  // scanModules() + resolveDependencies() over the FULL module set is cheap (import
+  // scanning samples ≤15 files/module), so just reuse the exact functions + population
+  // logic the full build uses (see index-builder.ts) so full and incremental converge.
   db.run("BEGIN TRANSACTION");
   try {
-    if (affectedModules.size > 0) {
-      const affectedModList = modules.filter(m => affectedModules.has(m.name));
-      if (affectedModList.length > 0) {
-        for (const mod of affectedModList) {
-          db.run("DELETE FROM relations WHERE source = ? OR target = ?", [mod.name, mod.name]);
-        }
-        const newRelations = resolveDependencies(affectedModList, projectRoot);
-        for (const rel of newRelations) {
-          db.run(
-            "INSERT OR REPLACE INTO relations (source, target, kind, details) VALUES (?, ?, ?, ?)",
-            [rel.source, rel.target, rel.kind, rel.details ?? null],
-          );
-        }
-      }
+    const allRelations = resolveDependencies(modules, projectRoot);
+
+    // Preserve wiki-imported purpose/gotchas (set by a prior full build's importWikiData
+    // step, which incremental doesn't re-run) across the wholesale modules rebuild —
+    // otherwise every incremental build would blank them out.
+    const priorWiki = new Map<string, { purpose: string; gotchas: string }>();
+    const priorRows = db.exec("SELECT name, purpose, gotchas FROM modules");
+    for (const row of priorRows[0]?.values ?? []) {
+      priorWiki.set(String(row[0]), { purpose: String(row[1] ?? ""), gotchas: String(row[2] ?? "") });
     }
+
+    db.run("DELETE FROM modules");
+    db.run("DELETE FROM relations");
+
+    const insertMod = db.prepare(`
+      INSERT OR REPLACE INTO modules (name, path, purpose, key_files, dependencies, depended_by, gotchas, file_count)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const mod of modules) {
+      const dependedBy = modules.filter(m => m.dependencies.includes(mod.name)).map(m => m.name);
+      const wiki = priorWiki.get(mod.name);
+      insertMod.bind([
+        mod.name, mod.path, wiki?.purpose ?? "",
+        JSON.stringify(mod.files.slice(0, 10).map(f => ({ file: f }))),
+        JSON.stringify(mod.dependencies), JSON.stringify(dependedBy), wiki?.gotchas ?? "", mod.fileCount,
+      ]);
+      insertMod.step();
+      insertMod.reset();
+    }
+    insertMod.free();
+
+    const insertRel = db.prepare(`
+      INSERT OR REPLACE INTO relations (source, target, kind, details) VALUES (?, ?, ?, ?)
+    `);
+    for (const rel of allRelations) {
+      insertRel.bind([rel.source, rel.target, rel.kind, rel.details ?? null]);
+      insertRel.step();
+      insertRel.reset();
+    }
+    insertRel.free();
+
     // FTS5 auto-synced via triggers (see schema.ts) — no manual rebuild needed
     db.run("COMMIT");
   } catch (e) {

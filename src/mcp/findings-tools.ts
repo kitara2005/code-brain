@@ -13,7 +13,7 @@ import { queryRows, escLike, escFts5 } from "../db/query-helpers.js";
 import { saveDb } from "../db/index.js";
 import { getGitHead } from "../indexer/git-utils.js";
 import { checkFreshness } from "../findings/freshness.js";
-import { writeFinding } from "../findings/finding-store.js";
+import { writeFinding, loadFinding, findingPath } from "../findings/finding-store.js";
 import { upsertFinding } from "../findings/finding-indexer.js";
 import path from "node:path";
 
@@ -150,6 +150,23 @@ export function registerFindingsTools(
     },
     async ({ slug, title, body, domain, source_paths, confidence, ttl_days, related }) => {
       try {
+        // Markdown key is <domain>/<slug>.md, but the DB has UNIQUE(slug) — two findings
+        // sharing a slug in different domains would silently overwrite each other in the
+        // index and make loadFinding(slug) filesystem-order nondeterministic. Enforce
+        // global slug uniqueness here: a slug may only be reused at the SAME domain (a
+        // legitimate update), never at a different one.
+        const existing = loadFinding(findingsRoot, slug);
+        if (existing && (existing.domain || "") !== (domain || "")) {
+          const existingRel = path.relative(projectRoot, findingPath(findingsRoot, existing));
+          return {
+            content: [{
+              type: "text" as const,
+              text: `Refused: slug '${slug}' already exists at ${existingRel} (domain: ${existing.domain || "(root)"}). ` +
+                `Slugs must be globally unique — pick a different slug, or omit/match domain '${existing.domain || "(root)"}' to update the existing finding.`,
+            }],
+          };
+        }
+
         const today = new Date().toISOString().slice(0, 10);
         const finding: Finding = {
           slug, title, domain, body,

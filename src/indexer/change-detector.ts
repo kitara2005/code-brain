@@ -67,16 +67,16 @@ function gitBasedDetection(
         const status = parts[0]!;
         if (status === "D") {
           const file = parts[1]!;
-          if (matchesExtensions(file, extensions)) deleted.add(file);
+          if (isTrackedSourcePath(file, extensions, config)) deleted.add(file);
         } else if (status === "A" || status === "M") {
           const file = parts[1]!;
-          if (matchesExtensions(file, extensions)) changed.add(file);
+          if (isTrackedSourcePath(file, extensions, config)) changed.add(file);
         } else if (status.startsWith("R")) {
           // Rename: old path deleted, new path changed
           const oldFile = parts[1]!;
           const newFile = parts[2]!;
-          if (matchesExtensions(oldFile, extensions)) deleted.add(oldFile);
-          if (matchesExtensions(newFile, extensions)) changed.add(newFile);
+          if (isTrackedSourcePath(oldFile, extensions, config)) deleted.add(oldFile);
+          if (isTrackedSourcePath(newFile, extensions, config)) changed.add(newFile);
         }
       }
     } catch {
@@ -150,4 +150,26 @@ function mtimeScan(projectRoot: string, db: DbDriver, config: CodeBrainConfig): 
 
 function matchesExtensions(file: string, extensions: Set<string>): boolean {
   return extensions.has(path.extname(file));
+}
+
+/**
+ * Same include/exclude test a full build applies (config.source.dirs + config.source.exclude),
+ * so a file changed via `git diff-tree` only ever gets indexed by incremental if a full build
+ * would ALSO have picked it up. Without this, files under an excluded/vendored/test dir slip
+ * through incremental (filtered only by extension) but never appear in a full build → drift.
+ */
+function isTrackedSourcePath(file: string, extensions: Set<string>, config: CodeBrainConfig): boolean {
+  if (!matchesExtensions(file, extensions)) return false;
+
+  const normalized = file.replace(/\\/g, "/");
+  const segments = normalized.split("/");
+
+  // Excluded if any path segment (dir component) matches an excluded name.
+  if (segments.some((seg) => config.source.exclude.includes(seg))) return false;
+
+  // Must live under one of the configured source dirs.
+  return config.source.dirs.some((sourceDir) => {
+    const prefix = sourceDir.replace(/\\/g, "/").replace(/\/+$/, "");
+    return normalized === prefix || normalized.startsWith(prefix + "/");
+  });
 }

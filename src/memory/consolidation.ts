@@ -6,38 +6,59 @@ import type { DbDriver } from "../db/db-driver.js";
  * Insert/update into patterns table.
  */
 export function consolidateActivity(db: DbDriver, sinceDays: number = 7): number {
-  // Group by action_type + modules + outcome.
-  // Use a subquery with LIMIT to bound each group to 30 most-recent rows,
-  // preventing GROUP_CONCAT from unbounded memory growth on active projects.
-  // Single query with success_rate computed inline (no N+1 loop)
-  const stmt = db.prepare(
-    `SELECT action_type, modules_affected, outcome,
-            COUNT(*) as freq,
-            GROUP_CONCAT(summary, ' | ') as summaries,
-            GROUP_CONCAT(reflection, ' | ') as reflections,
-            GROUP_CONCAT(conditions_failed, ' | ') as blockers,
-            MAX(timestamp) as last_used,
-            (SELECT ROUND(1.0 * SUM(CASE WHEN a2.outcome = 'done' THEN 1 ELSE 0 END) / COUNT(*), 4)
-             FROM activity_log a2
-             WHERE a2.action_type = sub.action_type
-               AND a2.modules_affected = sub.modules_affected) as success_rate
-     FROM (
-       SELECT * FROM activity_log
-       WHERE timestamp > datetime('now', '-' || ? || ' days')
-         AND modules_affected IS NOT NULL
-       ORDER BY timestamp DESC
-       LIMIT 5000
-     ) sub
-     GROUP BY action_type, modules_affected, outcome
-     HAVING freq >= 2`
+  // Pull the windowed subset ONCE (bounded by sinceDays + LIMIT 5000) and do all
+  // grouping/aggregation in JS. Previously freq/summaries were computed over this
+  // windowed subset via SQL GROUP BY, while success_rate came from a correlated
+  // subquery over the ENTIRE unbounded activity_log — a population mismatch. Grouping
+  // here in JS guarantees every derived stat (freq, summaries, success_rate) shares
+  // the exact same row population.
+  const rowsStmt = db.prepare(
+    `SELECT action_type, modules_affected, outcome, summary, reflection, conditions_failed, timestamp
+     FROM activity_log
+     WHERE timestamp > datetime('now', '-' || ? || ' days')
+       AND modules_affected IS NOT NULL
+     ORDER BY timestamp DESC
+     LIMIT 5000`
   );
-  stmt.bind([sinceDays]);
+  rowsStmt.bind([sinceDays]);
+  const rows: any[] = [];
+  while (rowsStmt.step()) rows.push(rowsStmt.getAsObject());
+  rowsStmt.free();
 
-  const groups: any[] = [];
-  while (stmt.step()) groups.push(stmt.getAsObject());
-  stmt.free();
+  if (rows.length === 0) return 0;
 
-  if (groups.length === 0) return 0;
+  // modules_affected is a JSON array (see checkpoint.ts) written in file-scan order,
+  // so ["a","b"] and ["b","a"] represent the SAME module set but compare unequal as raw
+  // strings. Normalize to a sorted JSON key here (at compare time) so they group together.
+  const normalizeModules = (raw: string | null | undefined): string => JSON.stringify(safeParseList(raw).slice().sort());
+
+  interface GroupAcc {
+    action_type: string;
+    modules_affected: string; // normalized (sorted) key
+    outcome: string;
+    rows: any[];
+  }
+  const groups = new Map<string, GroupAcc>();
+  // Per (action_type, normalized modules) — regardless of outcome — done-fraction,
+  // used to compute a success_rate that meaningfully spans outcomes.
+  const byActionModules = new Map<string, { done: number; total: number }>();
+
+  for (const r of rows) {
+    const modKey = normalizeModules(r.modules_affected);
+    const amKey = `${r.action_type} ${modKey}`;
+    const amAcc = byActionModules.get(amKey) || { done: 0, total: 0 };
+    amAcc.total++;
+    if (r.outcome === "done") amAcc.done++;
+    byActionModules.set(amKey, amAcc);
+
+    const key = `${amKey} ${r.outcome}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { action_type: r.action_type, modules_affected: modKey, outcome: r.outcome, rows: [] };
+      groups.set(key, g);
+    }
+    g.rows.push(r);
+  }
 
   const upsert = db.prepare(
     `INSERT INTO patterns
@@ -52,14 +73,21 @@ export function consolidateActivity(db: DbDriver, sinceDays: number = 7): number
   );
 
   let count = 0;
-  for (const g of groups) {
-    const modules = safeParseList(g.modules_affected);
-    const name = `${g.action_type}-${modules.join("-")}-${g.outcome}`;
-    const summaries = (g.summaries || "").split(" | ").filter(Boolean).slice(0, 5);
-    const reflections = (g.reflections || "").split(" | ").filter((s: string) => s && s !== "null");
-    const blockers = (g.blockers || "").split(" | ").filter((s: string) => s && s !== "null");
+  for (const g of groups.values()) {
+    if (g.rows.length < 2) continue; // was HAVING freq >= 2
 
-    const successRate = g.success_rate ?? 0;
+    const modulesList = safeParseList(g.modules_affected); // already normalized/sorted
+    const name = `${g.action_type}-${modulesList.join("-")}-${g.outcome}`;
+    const summaries = g.rows.map((r) => r.summary).filter(Boolean).slice(0, 5);
+    const reflections = g.rows.map((r) => r.reflection).filter((s: string) => s && s !== "null");
+    const blockers = g.rows.map((r) => r.conditions_failed).filter((s: string) => s && s !== "null");
+    const lastUsed = g.rows.reduce((max: string, r: any) => (r.timestamp > max ? r.timestamp : max), g.rows[0].timestamp);
+
+    // Only attach a success_rate to the 'done' bucket. A rate spanning outcomes attached
+    // to a non-'done' bucket (e.g. "abandoned") would misleadingly imply success for a
+    // row whose own name/outcome says the opposite — so those get an explicit 0 instead.
+    const amAcc = byActionModules.get(`${g.action_type} ${g.modules_affected}`)!;
+    const successRate = g.outcome === "done" ? Math.round((amAcc.done / amAcc.total) * 10000) / 10000 : 0;
 
     // Derive semantic context from reflections + blockers
     const { whenToUse, whenNotToUse, tradeoff } = deriveSemanticContext(
@@ -74,8 +102,8 @@ export function consolidateActivity(db: DbDriver, sinceDays: number = 7): number
       [...reflections, ...blockers].join("\n"),
       null,
       successRate,
-      g.freq,
-      g.last_used || new Date().toISOString(),
+      g.rows.length,
+      lastUsed || new Date().toISOString(),
       whenToUse,
       whenNotToUse,
       tradeoff,
