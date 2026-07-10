@@ -87,11 +87,17 @@ function inferModule(files: string[]): string | undefined {
   return top?.[0];
 }
 
-/** Import git patterns into activity_log as "decision" entries */
+/** Import git patterns into activity_log as "decision" entries — deduped by commit hash */
 export function importPatternsToActivity(db: DbDriver, patterns: GitPattern[]): number {
+  // Dedup by commit hash: re-running `extract-patterns` (or overlapping with the
+  // Stop-hook checkpoint) would otherwise re-insert the same commit every time and
+  // inflate consolidation frequency/success counts. `p.hash` is the short (8-char)
+  // commit hash — stable across re-runs for the same commit — stored in commit_hash,
+  // which has a UNIQUE index (see schema.ts). "INSERT OR IGNORE" silently skips a
+  // commit already imported instead of double-inserting it.
   const stmt = db.prepare(
-    `INSERT INTO activity_log (timestamp, action_type, summary, files_changed, modules_affected, outcome, details)
-     VALUES (?, ?, ?, ?, ?, 'done', ?)`
+    `INSERT OR IGNORE INTO activity_log (timestamp, action_type, summary, files_changed, modules_affected, outcome, details, commit_hash)
+     VALUES (?, ?, ?, ?, ?, 'done', ?, ?)`
   );
   let imported = 0;
   for (const p of patterns) {
@@ -103,10 +109,14 @@ export function importPatternsToActivity(db: DbDriver, patterns: GitPattern[]): 
         JSON.stringify(p.files.slice(0, 10)),
         p.module ? JSON.stringify([p.module]) : null,
         `Git commit ${p.hash}`,
+        p.hash,
       ]);
       stmt.step();
       stmt.reset();
-      imported++;
+      // INSERT OR IGNORE reports no error on a dedup skip — check changes() so the
+      // returned count reflects rows actually inserted, not attempts made.
+      const changed = db.exec("SELECT changes()");
+      if ((changed[0]?.values[0]?.[0] as number) > 0) imported++;
     } catch {
       // skip duplicates / errors
     }

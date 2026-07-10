@@ -79,6 +79,14 @@ export function initSchema(db: DbDriver): void {
   try { db.run(`ALTER TABLE activity_log ADD COLUMN attempt_history TEXT`); } catch {}
   try { db.run(`ALTER TABLE activity_log ADD COLUMN conditions_failed TEXT`); } catch {}
 
+  // Dedup key for git-mined entries (see git-pattern-extractor.ts) — nullable because
+  // manual/session-checkpoint entries (checkpoint.ts) have no single commit hash. A
+  // partial UNIQUE index (WHERE commit_hash IS NOT NULL) lets many NULLs coexist while
+  // still rejecting re-imports of the same commit (extract-patterns re-run, or overlap
+  // with the Stop-hook checkpoint), which previously double-inserted and inflated counts.
+  try { db.run(`ALTER TABLE activity_log ADD COLUMN commit_hash TEXT`); } catch {}
+  db.run(`CREATE UNIQUE INDEX IF NOT EXISTS idx_activity_commit_hash ON activity_log(commit_hash) WHERE commit_hash IS NOT NULL`);
+
   // File-level summaries (extracted from top comment/docstring + exports)
   db.run(`
     CREATE TABLE IF NOT EXISTS file_summaries (

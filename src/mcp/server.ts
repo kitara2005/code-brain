@@ -10,6 +10,7 @@ import { registerSearchTools } from "./search-tools.js";
 import { registerMemoryTools } from "./memory-tools.js";
 import { registerSafetyTools } from "./safety-tools.js";
 import { registerFindingsTools } from "./findings-tools.js";
+import { indexFindings } from "../findings/finding-indexer.js";
 
 const indexPath = process.env.CODE_BRAIN_INDEX
   || path.join(process.cwd(), ".code-brain/index.db");
@@ -24,6 +25,17 @@ const config = loadConfig(projectRoot);
 const db = await openDb(indexPath);
 initSchema(db);
 cleanupActivity(db, 7);
+
+// Reconcile the findings index against on-disk markdown at every boot — otherwise a
+// finding whose .md was deleted (teammate edit, git revert, etc.) keeps being served
+// from the DB until the next full `build`. Markdown is the source of truth; this makes
+// the served index reflect it immediately. Wrapped so a findings error can't block startup.
+try {
+  const findingsRoot = path.resolve(projectRoot, config.findings.dir);
+  indexFindings(db, findingsRoot);
+} catch (e) {
+  console.error("code-brain: findings reconciliation failed (continuing without it):", e);
+}
 
 const server = new McpServer({ name: "code-brain", version: "0.8.0" });
 
