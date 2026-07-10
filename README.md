@@ -211,7 +211,7 @@ Each finding records the **git ref** and **source_paths** it was verified agains
 git log <verified_ref>..HEAD -- <source_paths>
 ```
 
-Non-empty ⇒ the cited code changed ⇒ the finding is flagged **⚠️ STALE** and the agent is told to relearn before trusting it. A TTL backstop covers findings that cite no files. The gate is baked into `finding_search` / `finding_get` — an agent cannot read a finding without seeing its freshness verdict.
+Non-empty ⇒ the cited code changed ⇒ the finding is flagged **⚠️ STALE** and the agent is told to relearn before trusting it. The gate also flags stale if a cited path no longer exists at HEAD (renamed/deleted) or has **uncommitted** edits in the working tree — so it can't read "fresh" while you're mid-change. A TTL backstop covers findings that cite no files. The gate is baked into `finding_search` / `finding_get` — an agent cannot read a finding without seeing its freshness verdict.
 
 ```bash
 code-brain findings            # list findings + freshness
