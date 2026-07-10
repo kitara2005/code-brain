@@ -111,14 +111,31 @@ function wireSettingsHooks() {
   }
 }
 
-/** Add a command hook under an event if that exact command isn't already wired. */
+/**
+ * Ensure a code-brain command hook is wired under an event AND its timeout is at
+ * least `timeout`. If our hook already exists (identified by the command string),
+ * reconcile it: raise a too-low timeout (e.g. an old install's 5s SessionStart that
+ * predates auto-rebuild's need for ~15s) to the required minimum. Never LOWERS a
+ * timeout a user set higher on purpose. Returns 1 if it added or changed anything.
+ */
 function ensureHook(hooks, event, matcher, command, timeout) {
   const arr = (hooks[event] = hooks[event] || []);
-  const already = arr.some((entry) =>
-    Array.isArray(entry.hooks) && entry.hooks.some((h) => h && h.command === command));
-  if (already) return 0;
-  arr.push({ matcher, hooks: [{ type: "command", command, timeout }] });
-  return 1;
+  let existing = null;
+  for (const entry of arr) {
+    if (!Array.isArray(entry.hooks)) continue;
+    const h = entry.hooks.find((x) => x && x.command === command);
+    if (h) { existing = h; break; }
+  }
+  if (!existing) {
+    arr.push({ matcher, hooks: [{ type: "command", command, timeout }] });
+    return 1;
+  }
+  // Reconcile timeout upward only.
+  if (typeof existing.timeout !== "number" || existing.timeout < timeout) {
+    existing.timeout = timeout;
+    return 1;
+  }
+  return 0;
 }
 
 function claudeMdBlockBody() {
