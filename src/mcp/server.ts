@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** code-brain MCP Server — 17 tools: 6 search + 3 memory + 3 safety + 5 findings */
+/** code-brain MCP Server — 18 tools: 6 search + 1 status + 3 memory + 3 safety + 5 findings */
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -10,6 +10,7 @@ import { registerSearchTools } from "./search-tools.js";
 import { registerMemoryTools } from "./memory-tools.js";
 import { registerSafetyTools } from "./safety-tools.js";
 import { registerFindingsTools } from "./findings-tools.js";
+import { registerStatusTool } from "./status-tool.js";
 import { indexFindings } from "../findings/finding-indexer.js";
 
 const indexPath = process.env.CODE_BRAIN_INDEX
@@ -37,12 +38,13 @@ try {
   console.error("code-brain: findings reconciliation failed (continuing without it):", e);
 }
 
-const server = new McpServer({ name: "code-brain", version: "0.8.0" });
+const server = new McpServer({ name: "code-brain", version: "0.9.0" });
 
-registerSearchTools(server, db);
+registerSearchTools(server, db, projectRoot);
 registerMemoryTools(server, db, indexPath);
 registerSafetyTools(server, db);
 registerFindingsTools(server, db, indexPath, projectRoot, config);
+registerStatusTool(server, db, projectRoot);
 
 const transport = new StdioServerTransport();
 await server.connect(transport);

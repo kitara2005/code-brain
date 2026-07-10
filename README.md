@@ -15,7 +15,7 @@ code-brain pre-builds a searchable index of your code and exposes it to Claude C
 
 1. **AST index** — tree-sitter parses code into a SQLite database of symbols (functions, classes, methods — with file:line + code snippets)
 2. **Wiki** — one markdown page per module (purpose, key files, dependencies, gotchas). Git-committed so your team shares it.
-3. **MCP tools** — 17 tools Claude Code queries instead of scanning files (search, symbol lookup, module overview, dependency graph, findings, ...)
+3. **MCP tools** — 18 tools Claude Code queries instead of scanning files (search, symbol lookup, module overview, dependency graph, findings, status, ...)
 4. **Activity memory** — logs what was tried and why it worked/failed. Future sessions see past failures before repeating them.
 5. **Curated findings** — durable, git-committed insights about the code (gotchas, conventions, decisions), each freshness-checked against git so stale knowledge is flagged, not trusted.
 6. **Incremental rebuilds** — `<2s` after the first build. Wiki enrichment is preserved across rebuilds.
@@ -81,7 +81,7 @@ claude mcp add code-brain -- npx code-brain serve   # 4. Connect to Claude Code
 
 After the first build, subsequent runs are **incremental** — only changed files reparsed (<2s). Use `code-brain watch` for auto-rebuild on save.
 
-> **Optional but recommended:** Wire up hooks for auto-memory (see [Auto-memory via hooks](#auto-memory-via-hooks)) — this is where the cross-session continuity happens.
+> **Adoption is auto-wired.** On install, code-brain writes two hooks into `.claude/settings.json` (merged, never clobbering yours): a **SessionStart** banner (states code-brain is active, the index's freshness vs HEAD, and the "symbol → `code_brain_search` before Grep" rule) and a non-blocking **PreToolUse** nudge on `Grep` for symbol-shaped patterns. These inject context deterministically so the agent actually reaches for the tools — see [Making the agent use it](#making-the-agent-use-it).
 
 > **Optional:** Run `/code-brain enrich <module>` inside Claude Code to enrich specific wiki pages with AI (~3-5K tokens per module). On large codebases, enrich modules on-demand as you work on them.
 
@@ -120,7 +120,7 @@ After the first build, subsequent runs are **incremental** — only changed file
 - `code-brain watch` runs in background, auto-rebuilds on save (300ms debounce).
 - **Wiki merge**: AST sections (Key Files, Functions, Dependencies) update; LLM-enriched sections (Purpose, Gotchas, Common Tasks) are **preserved** across rebuilds.
 
-### MCP Tools (17 tools)
+### MCP Tools (18 tools)
 
 | Tool | Purpose |
 |------|---------|
@@ -138,6 +138,7 @@ After the first build, subsequent runs are **incremental** — only changed file
 | `code_brain_finding_save` | Save durable knowledge → git-committable markdown + index |
 | `code_brain_finding_verify` | Re-stamp a finding as verified against current HEAD |
 | `code_brain_finding_list` | Browse the findings map (domain, freshness) |
+| `code_brain_status` | Index health: build commit vs HEAD (staleness), symbol/module/finding counts |
 
 (Plus 3 safety tools — `blast_radius`, `cycles`, `duplicates`.)
 
@@ -149,9 +150,20 @@ Stored: action type, summary, files changed, modules, outcome, **reflection** (t
 
 Lazy-loaded — Claude queries only when needed (~500-3500 tokens if relevant). Entries older than 7 days are auto-cleaned.
 
+### Making the agent use it
+
+A tool only helps if the agent actually calls it instead of falling back to Glob/Grep. Prose in a skill can be ignored; code-brain leans on **deterministic context injection** instead, layered:
+
+1. **SessionStart hook** (auto-wired) — every session gets a banner: `code-brain: ACTIVE | index @ <sha> fresh | N symbols` + the rule *"symbol name → code_brain_search before Grep; string/route/error → Grep."* The agent always knows the tools exist and whether the index is stale, without introspection.
+2. **PreToolUse hook on Grep** (auto-wired, non-blocking) — when a Grep pattern looks like a bare symbol name, a one-line reminder is injected suggesting `code_brain_search`. Grep still runs; the nudge arrives at the exact moment of the decision.
+3. **CLAUDE.md block + skill** — always-in-context guidance with the honest boundary (symbol → code-brain, string → Grep) so the agent uses it *correctly*, not just often. Both are version-stamped and refresh on upgrade.
+4. **Staleness surfaced on every read** — `search`/`symbol`/`file_symbols` append a ⚠️ warning when the index is behind HEAD, and `code_brain_status` reports build-sha vs HEAD, so a cached line number is never trusted blindly.
+
+The honest boundary matters: over-promising "always use MCP" trains wasted calls on string/route searches, the agent misses, and abandons the tool. Steering symbol lookups to code-brain and string lookups to Grep keeps hit-rate high, which keeps trust high.
+
 #### Auto-memory via hooks
 
-**Agents skip optional logging** because it costs tokens. Wire two Claude Code hooks so memory works automatically:
+**Agents skip optional logging** because it costs tokens. The installer can also wire two memory hooks (or add them manually):
 
 **SessionStart** — inject recent activity into context at session start:
 ```json

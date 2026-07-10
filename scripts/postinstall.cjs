@@ -1,150 +1,170 @@
 #!/usr/bin/env node
 /**
- * Postinstall: runs after `pnpm add -D code-brain`
- * 1. Copy skill to .claude/skills/code-brain/
- * 2. Append wiki instructions to CLAUDE.md
- * 3. Print next steps
+ * Postinstall: runs after `pnpm add -D code-brain` (and on upgrade).
+ * 1. Install/UPGRADE the skill (version-stamped; refreshes on new versions)
+ * 2. Refresh the code-brain block in CLAUDE.md (version-stamped, marker-bounded)
+ * 3. Wire the deterministic adoption hooks into .claude/settings.json
+ *    (SessionStart banner + PreToolUse Grep nudge) — merged, never clobbering
+ * 4. Print next steps
  *
- * Using CommonJS (.cjs) for max compatibility with package managers.
+ * The whole point of (1)–(3): make code-brain actually get used, and stay
+ * correct across upgrades, WITHOUT relying on the agent choosing to read prose.
+ * CommonJS (.cjs), zero deps, for max package-manager compatibility.
  */
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Package dir = parent of scripts/
 const pkgDir = path.resolve(__dirname, "..");
-
-// Project root = walk up from package dir until out of node_modules
 const projectRoot = findProjectRoot(pkgDir);
-if (!projectRoot) {
-  // Running in dev mode (not inside node_modules) — skip
-  process.exit(0);
-}
+if (!projectRoot) process.exit(0); // dev mode (not inside node_modules) — skip
 
-console.log("code-brain: Setting up...");
+const VERSION = readPkgVersion(pkgDir);
+console.log(`code-brain: Setting up (v${VERSION})...`);
 
-// --- 1. Copy skill ---
-const skillSrc = path.join(pkgDir, "skill", "SKILL.md");
-const skillDest = path.join(projectRoot, ".claude", "skills", "code-brain", "SKILL.md");
+installSkill();
+upsertClaudeMdBlock();
+wireSettingsHooks();
+printNextSteps();
 
-if (fs.existsSync(skillSrc)) {
-  fs.mkdirSync(path.dirname(skillDest), { recursive: true });
-  if (!fs.existsSync(skillDest)) {
-    fs.copyFileSync(skillSrc, skillDest);
+// ---------------------------------------------------------------------------
+
+/** 1. Install or upgrade the skill, version-stamped so upgrades aren't frozen. */
+function installSkill() {
+  const src = path.join(pkgDir, "skill", "SKILL.md");
+  const dest = path.join(projectRoot, ".claude", "skills", "code-brain", "SKILL.md");
+  if (!fs.existsSync(src)) { console.log("  ⚠️  skill/SKILL.md missing in package"); return; }
+
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const srcBody = fs.readFileSync(src, "utf-8");
+
+  if (!fs.existsSync(dest)) {
+    fs.writeFileSync(dest, srcBody);
     console.log("  ✅ Installed skill → .claude/skills/code-brain/SKILL.md");
-  } else {
-    console.log("  ℹ️  Skill already exists (keeping your version)");
+    return;
   }
-} else {
-  console.log("  ⚠️  skill/SKILL.md not found in package");
+  const destBody = fs.readFileSync(dest, "utf-8");
+  const destVer = readSkillStamp(destBody);
+  if (destBody === srcBody) return; // identical — nothing to do
+  if (destVer === null) {
+    // Unstamped copy: either an old auto-install or a user edit. Back it up so no
+    // edit is lost, then install the current version (fixes the frozen-skill bug).
+    fs.writeFileSync(dest + ".bak", destBody);
+    fs.writeFileSync(dest, srcBody);
+    console.log("  ✅ Upgraded skill (previous saved as SKILL.md.bak)");
+  } else if (destVer !== VERSION) {
+    fs.writeFileSync(dest, srcBody);
+    console.log(`  ✅ Upgraded skill ${destVer} → ${VERSION}`);
+  }
 }
 
-// --- 2. Append wiki instructions to CLAUDE.md ---
-const claudeMdPath = path.join(projectRoot, "CLAUDE.md");
-const MARKER = "<!-- code-brain-auto-inserted -->";
+/** 2. Insert/refresh the marker-bounded code-brain block in CLAUDE.md. */
+function upsertClaudeMdBlock() {
+  const claudeMd = path.join(projectRoot, "CLAUDE.md");
+  const START = "<!-- code-brain:start -->";
+  const END = "<!-- code-brain:end -->";
+  const block = `${START}\n<!-- v${VERSION} — auto-managed by code-brain; edits between these markers are overwritten on upgrade -->\n${claudeMdBlockBody()}\n${END}`;
 
-const wikiSection = `
-## Code Brain (Wiki + Index)
-
-This project uses [code-brain](https://github.com/kitara2005/code-brain) for codebase knowledge.
-
-### Wiki
-Read \`wiki/index.md\` first when you need to understand a module, find related files, or learn a pattern.
-
-1. Read \`wiki/index.md\` — find relevant page by scanning one-line summaries
-2. Read the wiki page — get architecture, key files, patterns, gotchas
-3. Then Read/Grep source files — using exact paths from the wiki page
-
-### MCP Tools (if connected)
-- \`code_brain_search("query")\` — fuzzy search symbols + modules
-- \`code_brain_module("name")\` — module summary, key files, gotchas
-- \`code_brain_symbol("name")\` — exact function/class → file:line
-- \`code_brain_relations("name")\` — module dependency graph
-- \`code_brain_file_symbols("file")\` — all symbols in a file
-- \`code_brain_blast_radius("file")\` — check change impact before editing
-- \`code_brain_cycles()\` — detect circular module dependencies
-- \`code_brain_duplicates("name")\` — find cross-module name collisions
-
-### Safety Checks (IMPORTANT — do these before editing code)
-
-**Before editing a file**, check blast radius:
-\`code_brain_blast_radius("auth.ts")\` → shows how many modules are affected. If risk = HIGH, warn the user.
-
-**Before adding cross-module imports**, check for cycles:
-\`code_brain_cycles()\` → prevents introducing circular dependencies.
-
-**Before creating new functions/classes**, check for name collisions:
-\`code_brain_duplicates("parseConfig")\` → avoids duplicate symbols across modules.
-
-**After changes, before commit**, run regression check:
-\`code-brain check\` (CLI) → detects removed symbols that had dependents, changed signatures.
-
-### Activity Memory (IMPORTANT)
-
-**Before working on a module**, check past failures to avoid retry:
-\`code_brain_recent_activity(days=7, module="module-name", failures_only=true)\`
-
-Then check successful patterns:
-\`code_brain_patterns(module="module-name", min_success_rate=0.8)\`
-
-**After completing work**, log with REFLECTION (the insight, not just what):
-\`\`\`
-code_brain_activity_log(
-  action_type="fix",
-  summary="Fixed WebSocket reconnection",
-  modules_affected=["chat"],
-  outcome="done",
-  reflection="Exponential backoff too aggressive. Linear + health check works.",
-  attempt_history=["❌ Exponential backoff: users stuck 30s", "✅ Linear + health check: reconnect <5s"]
-)
-\`\`\`
-
-For abandoned approaches, always set \`conditions_failed\` so future sessions know WHY.
-
-Always log: features done, bugs fixed, approaches abandoned.
-Skip logging: file reads, questions, trivial edits.
-
-### Maintenance
-- \`/code-brain\` — rebuild wiki (LLM) + index (AST)
-- \`/code-brain update\` — update stale modules only
-- \`/code-brain lint\` — check wiki freshness
-`;
-
-if (fs.existsSync(claudeMdPath)) {
-  const content = fs.readFileSync(claudeMdPath, "utf-8");
-  if (!content.includes(MARKER)) {
-    fs.appendFileSync(claudeMdPath, "\n" + MARKER + "\n" + wikiSection);
-    console.log("  ✅ Added wiki instructions to CLAUDE.md");
-  } else {
-    console.log("  ℹ️  CLAUDE.md already has code-brain section");
+  if (!fs.existsSync(claudeMd)) {
+    fs.writeFileSync(claudeMd, `# CLAUDE.md\n\nGuidance for Claude Code.\n\n${block}\n`);
+    console.log("  ✅ Created CLAUDE.md with code-brain block");
+    return;
   }
-} else {
-  fs.writeFileSync(
-    claudeMdPath,
-    "# CLAUDE.md\n\nThis file provides guidance to Claude Code.\n\n" + MARKER + "\n" + wikiSection
-  );
-  console.log("  ✅ Created CLAUDE.md with wiki instructions");
+  let content = fs.readFileSync(claudeMd, "utf-8");
+  const s = content.indexOf(START);
+  const e = content.indexOf(END);
+  if (s !== -1 && e !== -1 && e > s) {
+    content = content.slice(0, s) + block + content.slice(e + END.length);
+    fs.writeFileSync(claudeMd, content);
+    console.log("  ✅ Refreshed code-brain block in CLAUDE.md");
+  } else if (content.includes("<!-- code-brain-auto-inserted -->")) {
+    // Legacy single-marker block appended by older versions: append fresh block;
+    // the stale legacy text stays but the new block carries current guidance.
+    fs.appendFileSync(claudeMd, `\n${block}\n`);
+    console.log("  ✅ Added code-brain block to CLAUDE.md (legacy block left in place)");
+  } else {
+    fs.appendFileSync(claudeMd, `\n${block}\n`);
+    console.log("  ✅ Added code-brain block to CLAUDE.md");
+  }
 }
 
-// --- 3. Print next steps ---
-console.log("");
-console.log("code-brain: Setup complete! Next steps:");
-console.log("  1. npx code-brain init             ← create config (if first time)");
-console.log("  2. npx code-brain build             ← build AST index + wiki skeleton");
-console.log("  3. claude mcp add code-brain -- npx code-brain serve");
-console.log("     ↑ connects MCP tools to Claude Code");
-console.log("  4. /code-brain                      ← enrich wiki with LLM (in Claude Code)");
+/** 3. Merge the two adoption hooks into .claude/settings.json without clobbering. */
+function wireSettingsHooks() {
+  const settingsPath = path.join(projectRoot, ".claude", "settings.json");
+  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
 
-/**
- * Walk up from package dir to find the project root.
- * Project root = first ancestor directory that:
- *   - is NOT inside any node_modules (handles pnpm's nested .pnpm layout)
- *   - has a package.json
- * Returns null if not installed as a dependency (dev mode).
- */
+  let settings = {};
+  if (fs.existsSync(settingsPath)) {
+    try { settings = JSON.parse(fs.readFileSync(settingsPath, "utf-8")); }
+    catch { console.log("  ⚠️  .claude/settings.json is not valid JSON — skipping hook wiring"); return; }
+  }
+  settings.hooks = settings.hooks || {};
+
+  const changed =
+    ensureHook(settings.hooks, "SessionStart", "startup|resume", "npx code-brain session-start", 5000) |
+    ensureHook(settings.hooks, "PreToolUse", "Grep|Glob", "npx code-brain pre-tool-nudge", 3000);
+
+  if (changed) {
+    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + "\n");
+    console.log("  ✅ Wired adoption hooks into .claude/settings.json (SessionStart + PreToolUse)");
+  } else {
+    console.log("  ℹ️  Adoption hooks already present in .claude/settings.json");
+  }
+}
+
+/** Add a command hook under an event if that exact command isn't already wired. */
+function ensureHook(hooks, event, matcher, command, timeout) {
+  const arr = (hooks[event] = hooks[event] || []);
+  const already = arr.some((entry) =>
+    Array.isArray(entry.hooks) && entry.hooks.some((h) => h && h.command === command));
+  if (already) return 0;
+  arr.push({ matcher, hooks: [{ type: "command", command, timeout }] });
+  return 1;
+}
+
+function claudeMdBlockBody() {
+  return `## code-brain
+
+This project is indexed by [code-brain](https://github.com/kitara2005/code-brain). Prefer its MCP tools over blind Glob/Grep/Read.
+
+**Finding code — the rule:**
+- Symbol name (function / class / method / type / module) → \`code_brain_search("name")\` → file:line in one call. Do NOT Glob/Grep for symbol names.
+- String literal / route / error message / config key / JSX text → **Grep** (those are not indexed symbols).
+- Symbol's code → \`code_brain_symbol("name")\` (returns the snippet; no Read needed).
+- Is a file relevant? → \`code_brain_file_summary("file")\` before Read.
+- Module shape / dependencies → \`code_brain_module("name")\` / \`code_brain_relations("name")\`.
+
+**Trust / freshness:** snippets & line numbers are cached at build time. If a tool prints a ⚠️ stale warning, or you're unsure, call \`code_brain_status\` — if the index is behind HEAD, run \`code-brain build\` (<2s) or Read to confirm before acting on a line number.
+
+**Before editing:** \`code_brain_blast_radius("file")\` (impact), \`code_brain_duplicates("name")\` (collisions), \`code_brain_cycles()\` (dep cycles).
+
+**Durable knowledge:** \`code_brain_finding_search("topic")\` to recall gotchas/decisions (freshness-checked); \`code_brain_finding_save\` after learning something durable and non-obvious.
+
+Maintenance: \`code-brain build\` (rebuild index, free) · \`/code-brain\` (enrich wiki, LLM).`;
+}
+
+function printNextSteps() {
+  console.log("");
+  console.log("code-brain: Setup complete. Next:");
+  console.log("  1. npx code-brain init      ← create config (first time)");
+  console.log("  2. npx code-brain build     ← build index (free, <15s)");
+  console.log("  3. claude mcp add code-brain -- npx code-brain serve");
+  console.log("  4. Restart Claude Code — hooks + MCP tools activate automatically");
+}
+
+// --- helpers ---------------------------------------------------------------
+
+function readPkgVersion(dir) {
+  try { return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf-8")).version || "0.0.0"; }
+  catch { return "0.0.0"; }
+}
+
+/** Read the `<!-- code-brain-skill vX.Y.Z -->` stamp from a skill file, or null. */
+function readSkillStamp(body) {
+  const m = body.match(/<!--\s*code-brain-skill v([^\s]+)\s*-->/);
+  return m ? m[1] : null;
+}
+
 function findProjectRoot(startDir) {
-  // Respect INIT_CWD if npm/pnpm set it — it points to the real project root.
-  // Validate: must be absolute, must exist, must not be inside any node_modules
-  // (prevents abuse where a nested build script exports a bogus INIT_CWD).
   const initCwd = process.env.INIT_CWD;
   if (initCwd &&
       path.isAbsolute(initCwd) &&
@@ -152,18 +172,12 @@ function findProjectRoot(startDir) {
       fs.existsSync(path.join(initCwd, "package.json"))) {
     return initCwd;
   }
-
   let dir = startDir;
   while (true) {
     const parent = path.dirname(dir);
-    if (parent === dir) return null; // reached filesystem root
+    if (parent === dir) return null;
     dir = parent;
-
-    // Skip any directory inside a node_modules segment (pnpm: .pnpm/code-brain@X/node_modules/code-brain)
     if (dir.split(path.sep).includes("node_modules")) continue;
-
-    if (fs.existsSync(path.join(dir, "package.json"))) {
-      return dir;
-    }
+    if (fs.existsSync(path.join(dir, "package.json"))) return dir;
   }
 }
