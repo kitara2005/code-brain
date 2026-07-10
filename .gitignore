@@ -3,3 +3,4 @@ dist/
 .code-brain/
 *.db
 plans/
+src/.DS_Store

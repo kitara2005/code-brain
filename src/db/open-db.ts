@@ -29,12 +29,23 @@ async function openWithFallback(dbPath: string, readOnly: boolean): Promise<DbDr
     }
     return driver;
   } catch (e: any) {
-    // Only fall back to sql.js if better-sqlite3 is not installed
-    const isModuleNotFound =
+    // Fall back to sql.js when better-sqlite3 can't be LOADED at all — either not
+    // installed (MODULE_NOT_FOUND) or installed but its native binary won't load
+    // (ERR_DLOPEN_FAILED / ABI mismatch / missing build toolchain in locked-down
+    // or just-upgraded-Node environments). A broken native driver must degrade to
+    // pure JS, not brick the whole tool. Genuine operational errors (e.g. a
+    // corrupt DB file) are NOT load failures and are rethrown below.
+    const msg = String(e?.message || "");
+    const isLoadFailure =
       e?.code === "MODULE_NOT_FOUND" ||
       e?.code === "ERR_MODULE_NOT_FOUND" ||
-      (e?.message?.includes("Cannot find module"));
-    if (!isModuleNotFound) throw e; // Operational error — don't mask it
+      e?.code === "ERR_DLOPEN_FAILED" ||
+      msg.includes("Cannot find module") ||
+      msg.includes("NODE_MODULE_VERSION") ||
+      msg.includes("was compiled against a different Node.js version") ||
+      msg.includes("invalid ELF header") ||
+      msg.includes("dlopen");
+    if (!isLoadFailure) throw e; // Operational error (e.g. corrupt DB) — don't mask it
 
     const { createSqlJsDriver } = await import("./sql-js-driver.js");
     const driver = await createSqlJsDriver(dbPath, readOnly);

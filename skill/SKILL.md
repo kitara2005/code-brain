@@ -1,7 +1,9 @@
 ---
 name: code-brain
-description: Codebase knowledge + safety net for Claude Code. Query workflow (search symbols via MCP instead of Glob/Grep/Read) + safety checks (blast radius before editing, cycle detection, duplicate detection, regression check before commit).
+description: Use for ANY task on this codebase that needs to find a function/class/method/type/module, read a symbol's code, understand a module or its dependencies, check change impact before editing, or recall past decisions — query via code-brain's MCP tools instead of Glob/Grep/Read. Also covers safety checks (blast radius, cycles, duplicates, regression) and curated findings.
 ---
+
+<!-- code-brain-skill v0.9.0 -->
 
 # code-brain
 

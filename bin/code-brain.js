@@ -376,6 +376,58 @@ switch (command) {
     break;
   }
 
+  case "session-start": {
+    // SessionStart hook: emit a freshness + adoption-rule banner as additionalContext.
+    // Must never crash the session — always exit 0 with valid JSON.
+    try {
+      const { loadConfig } = await import("../dist/config.js");
+      const { openDbReadOnly } = await import("../dist/db/index.js");
+      const { emitSessionStart } = await import("../dist/hooks/adoption-hooks.js");
+      const cfg = loadConfig(projectRoot);
+      const dbPath = resolve(projectRoot, cfg.index.path);
+      let db = null;
+      if (existsSync(dbPath)) {
+        try { db = await openDbReadOnly(dbPath); } catch { db = null; }
+      }
+      process.stdout.write(emitSessionStart(db, projectRoot));
+      if (db) db.close();
+    } catch {
+      // Absolute fallback — still inject the rule even if the index is unavailable.
+      process.stdout.write(JSON.stringify({
+        hookSpecificOutput: {
+          hookEventName: "SessionStart",
+          additionalContext: "code-brain: available. Rule: use code_brain_search before Grep/Glob for symbol names.",
+        },
+      }));
+    }
+    break;
+  }
+
+  case "pre-tool-nudge": {
+    // PreToolUse hook (Grep|Glob): non-blocking reminder for symbol-shaped Greps.
+    const { preToolNudge } = await import("../dist/hooks/adoption-hooks.js");
+    let input = "";
+    try {
+      for await (const chunk of process.stdin) input += chunk;
+    } catch { /* no stdin — allow silently */ }
+    process.stdout.write(preToolNudge(input));
+    break;
+  }
+
+  case "status": {
+    // Human/CI-friendly index freshness report.
+    const { loadConfig } = await import("../dist/config.js");
+    const { openDbReadOnly } = await import("../dist/db/index.js");
+    const { getIndexFreshness, freshnessBanner } = await import("../dist/indexer/index-freshness.js");
+    const cfg = loadConfig(projectRoot);
+    const dbPath = resolve(projectRoot, cfg.index.path);
+    if (!existsSync(dbPath)) { console.log("No index. Run: code-brain build"); break; }
+    const db = await openDbReadOnly(dbPath);
+    console.log(freshnessBanner(getIndexFreshness(db, projectRoot)));
+    db.close();
+    break;
+  }
+
   case "help":
   case "--help":
   case "-h": {
@@ -386,7 +438,8 @@ Usage:
   code-brain build [path] [--force]    Build index (incremental by default, --force for full rebuild)
   code-brain watch [path]              Watch source dirs + auto-rebuild on changes
   code-brain graph [path]              Generate interactive dependency graph (opens browser)
-  code-brain serve                     Start MCP server (12 tools, stdio)
+  code-brain serve                     Start MCP server (18 tools, stdio)
+  code-brain status                    Show index freshness (built @ sha vs HEAD)
   code-brain lint                      Check wiki for dead refs and unenriched pages
   code-brain extract-patterns [--since=7] Mine git commits for fix/refactor patterns
   code-brain consolidate [--since=30]  Generalize activity log → patterns library
@@ -398,6 +451,8 @@ Usage:
   code-brain stats                     Show codebase health + agent activity metrics
   code-brain findings [--stale]        List curated findings + freshness (--stale = only stale)
   code-brain findings-doctor           Sweep findings for staleness (exit 1 if any; for hooks/CI)
+  code-brain session-start             Emit SessionStart hook JSON (index banner + rule)
+  code-brain pre-tool-nudge            Emit PreToolUse hook JSON (Grep→search nudge; reads stdin)
   code-brain clear-memory              Delete all activity memory entries
   code-brain init                      Create code-brain.config.json template
   code-brain help                      Show this help
@@ -422,6 +477,7 @@ MCP Tools (available after build):
   code_brain_finding_save({...})     Save durable knowledge → git-committable markdown
   code_brain_finding_verify("slug")  Re-stamp a finding as verified vs current HEAD
   code_brain_finding_list()          Browse findings map (domain, freshness)
+  code_brain_status()                Index freshness — built @ sha vs HEAD, counts
 `);
     break;
   }
